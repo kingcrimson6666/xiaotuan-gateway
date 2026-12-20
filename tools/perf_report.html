@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Personal Agent · 单网关容量实测</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f6,#151816);--paper:light-dark(#fff,#1e2321);--ink:light-dark(#142420,#eff6f2);--mute:light-dark(#53645f,#acbdb7);--line:light-dark(#dce3e0,#36433e);--good:light-dark(#006b55,#5fe4b8);--bad:light-dark(#ab4621,#ffa883);--focus:light-dark(#254c92,#9ebfff);--track:color-mix(in srgb,var(--mute) 12%,transparent);--wash:color-mix(in srgb,var(--good) 6%,var(--paper))}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Segoe UI","Microsoft YaHei UI","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1100px,94%);margin:0 auto;padding:32px 0}
+header,.row,.barhead,nav,.logos{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--line);padding-bottom:17px}
+.logos{font-size:14px;gap:9px;font-weight:600;letter-spacing:.5px}
+.mark{display:inline-flex;align-items:center;height:24px;gap:3px}
+.mark i{height:8px;width:5px;background:var(--good);border-radius:2px}
+.mark i:nth-child(2){height:22px}.mark i:nth-child(3){height:15px}
+.muted,small,footer{color:var(--mute)}
+small{font-size:13px}
+h1,h2,h3,p{margin:0}
+h1{font-weight:650;font-size:clamp(26px,4vw,40px);letter-spacing:-.04em;margin:22px 0 4px;line-height:1.35}
+h2{font-size:18px;font-weight:650}
+h3{font-size:15px;font-weight:600}
+nav{justify-content:flex-start;gap:5px;margin:24px 0 12px}
+button{font:inherit;font-size:14px;line-height:1.4;border-radius:8px;border:1px solid transparent;padding:10px 16px;background:transparent;color:var(--mute);cursor:pointer}
+button:hover{color:var(--ink);background:var(--track)}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper);font-weight:600}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+section{background:var(--paper);border:1px solid var(--line);border-radius:16px;margin-top:14px;padding:24px}
+.hero{display:grid;grid-template-columns:1.28fr 1fr 1fr;gap:20px;margin:24px 0 20px}
+.hero>div+div{border-left:1px solid var(--line);padding-left:25px}
+.big{font-weight:630;font-size:clamp(27px,4vw,42px);line-height:1.24;letter-spacing:-.04em;display:block;margin:6px 0}
+.caption{font-size:14px;color:var(--mute);margin-top:6px}
+.good{color:var(--good)}.bad{color:var(--bad)}
+.strip{padding:11px 15px;background:var(--wash);font-size:14px;border-radius:8px}
+.chart{margin:20px 0 10px;border-top:1px solid var(--line)}
+.gridrow{display:grid;grid-template-columns:106px minmax(130px,1fr) 100px 108px 84px;gap:20px;align-items:center;text-align:right}
+.gridrow>*:first-child{text-align:left}
+.head{padding:12px 0;color:var(--mute);font-size:13px}
+.head>:nth-child(2){text-align:left}
+details{border-top:1px solid var(--line)}
+summary{cursor:pointer;list-style:none;padding:16px 0}
+summary::-webkit-details-marker{display:none}
+details[open]>summary .chev{transform:rotate(90deg)}
+.chev{display:inline-block;width:16px;font-size:18px;line-height:1;color:var(--mute)}
+summary:hover .chev{color:var(--focus)}
+.track{height:12px;border-radius:4px;background:var(--track);position:relative}
+.track span{position:absolute;top:0;bottom:0;left:0;background:currentColor;border-radius:4px}
+.track b{width:0;height:22px;position:absolute;top:-5px;border-right:1px dashed var(--ink);opacity:.8}
+.detail{padding:8px 15px 16px;background:var(--bg);border-radius:10px;margin-bottom:16px}
+.detail p{font-size:13px;color:var(--mute);margin-top:10px;overflow-wrap:anywhere}
+.tablebox{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:13px;white-space:nowrap}
+td,th{padding:10px 9px;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:var(--mute)}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+.note{margin:15px 0 0;color:var(--mute);font-size:13px}
+.legend{display:inline-block;height:15px;border-left:1px dashed currentColor;vertical-align:middle;margin:0 7px}
+.extras{display:grid;grid-template-columns:1fr 1fr;gap:26px;margin-top:16px}
+.check{display:grid;grid-template-columns:1fr auto;gap:15px;align-items:center;padding:12px 0;border-top:1px solid var(--line);font-size:14px}
+.check small{display:block;margin-top:3px}
+.check span:last-child{white-space:nowrap}
+.support{font-size:14px;color:var(--mute);margin-top:10px}
+footer{font-size:13px;margin:18px 2px 0;overflow-wrap:anywhere}
+code{font:13px/1.5 ui-monospace,Consolas,monospace}
+@media(max-width:800px){
+.gridrow{grid-template-columns:90px minmax(90px,1fr) 74px 90px 60px;gap:10px;font-size:14px}
+.hero{gap:12px}.hero>div+div{padding-left:14px}section{padding:17px}
+.hero small{font-size:12px}
+}
+@media(max-width:630px){
+body{font-size:14px}main{padding:16px 0}
+header{gap:6px}nav{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+button{padding:11px 5px;font-size:13px}
+.hero{grid-template-columns:1fr 1fr;gap:12px;margin-top:15px}
+.hero>div:first-child{grid-column:1/-1;border-bottom:1px solid var(--line);padding-bottom:12px}
+.hero>div:nth-child(2){padding-left:0;border:0}
+.hero>div:first-child .big{font-size:36px}
+.gridrow{grid-template-columns:72px 1fr 60px;gap:7px;font-size:13px}
+.gridrow .optional{display:none}
+.head{font-size:12px}
+.head>:nth-child(2){overflow-wrap:anywhere}
+.extras{grid-template-columns:1fr;gap:0}
+.strip{font-size:13px;padding:11px}
+.detail{padding:7px 8px 13px}
+.row,.barhead{gap:4px}
+}
+@media(max-width:365px){section{padding:13px}.hero{grid-template-columns:1fr}.hero>div+div{border:none;padding:0} .head{font-size:11px}.big{font-size:24px}}
+@media print{body,main,section{background:none}main{width:100%;padding:0}section{break-inside:avoid}nav button[aria-pressed=false]{display:none}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="logos"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Personal Agent　<span class="muted">/　Gateway</span></div><small id="date"></small></header>
+<h1>2 核 2 GiB 单网关容量实测</h1>
+<p class="muted">两种资源分配，分别测量。每个档位均用真实加密、设备鉴权、MySQL 和模拟云电脑回显。</p>
+<nav id="tabs" aria-label="测试场景"></nav>
+<section aria-live="polite" aria-atomic="true">
+<h2 id="scene"></h2>
+<p id="context" class="caption"></p>
+<div id="hero" class="hero"></div>
+<p class="strip" id="summary"></p>
+</section>
+<section>
+<div class="barhead"><h2>负载与响应时间</h2><small id="legend"></small></div>
+<p class="caption" id="subhead"></p>
+<div id="chart" class="chart"></div>
+<p class="note">展开每档查看逐轮结果。每条有效消息只计一次完整回显。P99 表示 99% 的消息在该时间内返回，显示每档最慢一轮的 P99。内部耗时使用直方图桶上界。</p>
+</section>
+<section>
+<h2>连接、恢复与稳定性</h2>
+<div id="checks" class="extras"></div>
+</section>
+<section>
+<h2>这些数字适用的范围</h2>
+<p class="support">每个账号对应一台模拟云电脑，两个设备各开一条会话 WSS 和一条事件 WSS。连接上限、联合负载、单项吞吐分别测量。每轮计分前先预热，结束后校验顺序、正文、断连和排空。</p>
+<p class="support">两组都在隔离的 Linux 回环网络内运行。网关转发耗时不含模型推理，回显耗时包含驱动、TLS、网关、隧道和模拟云端。数据不能换算成同时生成回答的真实用户数，也不代表公网体验。</p>
+</section>
+<footer id="foot"></footer>
+</main>
+<script type="application/json" id="values">__PA_AUDIT__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('values').textContent);
+const el=k=>document.getElementById(k);
+const num=(n,dp=0)=>Number(n).toLocaleString('zh-CN',{maximumFractionDigits:dp,minimumFractionDigits:dp});
+const safe=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const val=(n,p=2)=>n==null?'—':num(n,p);
+const stat=(label,n,sub)=>'<div><small>'+safe(label)+'</small><span class="big">'+safe(n)+'</span><small>'+safe(sub)+'</small></div>';
+const detailRow=x=>'<tr><td><code>'+safe(x.label)+'</code></td><td>'+num(x.replies)+'</td><td>'+num(x.goodput,2)+'</td><td>'+val(x.p50)+'</td><td>'+val(x.p95)+'</td><td>'+val(x.p99,3)+'</td><td>'+val(x.p999,3)+'</td><td>'+val(x.up99)+'</td><td>'+val(x.down99)+'</td><td>'+num(x.late_pct,4)+'%</td><td>'+num(x.rss_mib,1)+'</td></tr>';
+function display(id){
+ const s=data.views.find(v=>v.id===id);
+ if(!s)return;
+ for(const t of el('tabs').children)t.setAttribute('aria-pressed',String(t.dataset.id===id));
+ el('scene').textContent=s.name;
+ el('context').textContent=s.context;
+ el('summary').textContent=s.summary;
+ el('subhead').textContent=s.subtitle;
+ el('hero').innerHTML=s.stats.map(a=>stat(...a)).join('');
+ el('legend').innerHTML='<span class="legend"></span>交互目标 30 ms';
+ const limit=Math.max(40,Math.ceil(Math.max(...s.groups.map(g=>g.ms))/10)*10);
+ let html='<div class="gridrow head"><span>计划条/秒</span><span>往返 P99 · 毫秒</span><span>最差值</span><span class="optional">最低条/秒</span><span class="optional">交互达标</span></div>';
+ for(const g of s.groups){
+  const good=g.ok, style=good?'good':'bad';
+  const badge=good?'通过':'未通过';
+  html+='<details><summary class="gridrow" aria-label="计划每秒 '+num(g.rate)+' 条，最差 P99 为 '+val(g.ms,3)+' 毫秒，'+badge+'"><strong><span class="chev" aria-hidden="true">›</span>'+num(g.rate)+'</strong>'+
+   '<span class="track '+style+'" aria-hidden="true"><span style="width:'+(100*g.ms/limit)+'%"></span><b style="left:'+(3000/limit)+'%"></b></span><span class="'+style+'">'+val(g.ms,3)+'</span><span class="optional">'+num(g.min,1)+'</span><span class="optional '+style+'">'+badge+'</span></summary>'+
+   '<div class="detail"><div class="tablebox"><table><thead><tr><th>记录</th><th>正确送达</th><th>有效条/秒</th><th>P50</th><th>P95</th><th>P99</th><th>P99.9</th><th>上行 P99</th><th>下行 P99</th><th>迟发占比</th><th>RSS MiB</th></tr></thead><tbody>'+
+   g.rows.map(detailRow).join('')+'</tbody></table></div><p>'+safe(g.note)+'</p></div></details>';
+ }
+ el('chart').innerHTML=html;
+}
+el('date').textContent=data.date;
+el('foot').textContent=data.footer;
+for(const v of data.views){
+ const btn=document.createElement('button');
+ btn.type='button';btn.textContent=v.title;btn.dataset.id=v.id;
+ btn.addEventListener('click',()=>display(v.id));
+ el('tabs').append(btn);
+}
+for(const section of data.checks){
+ const block=document.createElement('div');
+ for(const [title,sub,pass] of section){
+  block.insertAdjacentHTML('beforeend','<div class="check"><span>'+safe(title)+'<small>'+safe(sub)+'</small></span><span class="'+(pass?'good':'bad')+'">'+(pass?'通过':'未通过')+'</span></div>');
+ }
+ el('checks').append(block);
+}
+display(data.views[0].id);
+</script>
+</body></html>

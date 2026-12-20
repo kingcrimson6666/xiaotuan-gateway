@@ -1,0 +1,36 @@
+CREATE TABLE IF NOT EXISTS ag_users (
+ account VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ enabled BOOLEAN NOT NULL DEFAULT TRUE
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ag_devices (
+ account VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ device VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ epoch BIGINT UNSIGNED NOT NULL DEFAULT 1,
+ enabled BOOLEAN NOT NULL DEFAULT TRUE,
+ PRIMARY KEY (account,device),
+ CONSTRAINT ag_device_account FOREIGN KEY (account) REFERENCES ag_users(account)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ag_codes (
+ digest BINARY(32) PRIMARY KEY,
+ account VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ instance VARCHAR(63) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ expires BIGINT NOT NULL,
+ used_at BIGINT,
+ INDEX ag_code_ttl(expires),
+ CONSTRAINT ag_code_account FOREIGN KEY (account) REFERENCES ag_users(account)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ag_bindings (
+ generation BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ account VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+ instance VARCHAR(63) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+ CONSTRAINT ag_binding_account FOREIGN KEY (account) REFERENCES ag_users(account)
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ag_audit (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ account VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ device VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ action_name VARCHAR(32) NOT NULL,
+ target VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ created_at TIMESTAMP(6) DEFAULT CURRENT_TIMESTAMP(6),
+ INDEX ag_owner_time(account,created_at)
+) ENGINE=InnoDB;

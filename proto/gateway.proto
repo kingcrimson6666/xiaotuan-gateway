@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package personal.gateway.v1;
+option go_package = "personal-agent/platform/wire";
+
+service Tunnel {
+  // Initiated by the cloud computer. Authorization comes from the client cert.
+  rpc Connect(stream Frame) returns (stream Frame);
+}
+
+enum Kind {
+  INVALID = 0;
+  HELLO = 1;
+  READY = 2;
+  PING = 3;
+  PONG = 4;
+  CALL = 5;
+  REPLY = 6;
+  CANCEL = 7;
+  OPEN = 8;
+  OPENED = 9;
+  DATA = 10;
+  CLOSE = 11;
+}
+
+message Frame {
+  Kind kind = 1;
+  uint32 version = 2;
+  string instance = 3;
+  // id is unique within this registration. Never reused for business dedup.
+  uint64 id = 4;
+  string device = 5;
+  string method = 6;
+  string path = 7;
+  bytes payload = 8;
+  int32 status = 9;
+  int64 deadline_ms = 10;
+  string trace_id = 11;
+  string account = 12;
+}

@@ -1,0 +1,32 @@
+name: Gateway checks
+
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.26.4'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.10'
+      - name: Prepare local database binaries and cluster test client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mysql-server-core-8.0 mysql-client-core-8.0 redis-server
+          python -m pip install -r tools/requirements-test.txt
+      - name: Format, vet, test and echo
+        run: bash tools/verify.sh
+      - name: MySQL, Redis, race detector and two gateways
+        run: bash tools/verify-isolated.sh
