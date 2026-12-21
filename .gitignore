@@ -67,6 +67,7 @@ coverage.out
 *.prof
 *.jsonl
 *.csv
+!docs/benchmarks/latency.csv
 gateway.json
 connector.json
 device-login.json

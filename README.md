@@ -5,6 +5,7 @@
 <p align="center">
   <a href="README.en.md">English</a> ·
   <a href="docs/design.md">设计与协议</a> ·
+  <a href="docs/engineering.md">慢连接案例</a> ·
   <a href="docs/integration.md">集成验证</a> ·
   <a href="docs/performance.md">性能测试</a>
 </p>
@@ -32,5 +33,7 @@ flowchart LR
 
 - **xiaotuan-gateway** 负责将请求送到正确的工作区。网关与 Connector 之间的通信约定见[隧道协议](proto/gateway.proto)。
 - **[xiaotuan](https://github.com/kingcrimson6666/xiaotuan)** 负责在工作区内决定消息属于哪段会话，以及助理可以执行哪些操作。
+
+如需本地验证，可从[单机回环](docs/integration.md#先跑单机回环)开始。测试会创建临时身份，无需接入私人云电脑。
 
 [安全说明](SECURITY.md) · [第三方声明](THIRD_PARTY.md)

@@ -5,6 +5,7 @@
 <p align="center">
   <a href="README.md">简体中文</a> ·
   <a href="docs/design.md">Design and protocol</a> ·
+  <a href="docs/engineering.md">Slow reader case (Chinese)</a> ·
   <a href="docs/integration.md">Integration</a> ·
   <a href="docs/performance.md">Benchmarks</a>
 </p>
@@ -32,5 +33,7 @@ The client connects to the gateway. The Connector on the cloud computer initiate
 
 - **xiaotuan-gateway** routes requests to the correct workspace. The [tunnel protocol](proto/gateway.proto) defines how the gateway and Connector communicate.
 - **[xiaotuan](https://github.com/kingcrimson6666/xiaotuan/blob/main/README.en.md)** determines which conversation a message belongs to and which actions the assistant may take within that workspace.
+
+The [local loopback check](docs/integration.md#先跑单机回环) creates temporary identities and runs independently of any private workspace.
 
 [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md)
