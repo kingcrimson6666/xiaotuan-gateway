@@ -1,32 +1,36 @@
-# Xiaotuan Gateway
+<h1 align="center">Xiaotuan Gateway</h1>
 
-[简体中文](README.md) · [Design](docs/design.md) · [Benchmarks](docs/performance.md) · [Integration](docs/integration.md)
+<p align="center">A Go gateway connecting <a href="https://github.com/kingcrimson6666/xiaotuan/blob/main/README.en.md">Xiaotuan</a> clients to each user’s dedicated cloud computer</p>
 
-A Go access gateway for a cloud personal assistant. Desktop and mobile clients connect over HTTPS and WebSocket. A Connector on the user's cloud computer initiates an authenticated, bidirectional gRPC stream. The gateway checks account, device and workspace bindings before forwarding an allowed request.
+<p align="center">
+  <a href="README.md">简体中文</a> ·
+  <a href="docs/design.md">Design and protocol</a> ·
+  <a href="docs/integration.md">Integration</a> ·
+  <a href="docs/performance.md">Benchmarks</a>
+</p>
 
-## Run locally
+## Why routing is stateful
 
-Use Go 1.26+ from the repository root.
+Each Xiaotuan user has a dedicated cloud workspace. Two computers can run identical software and still hold different working contexts. When someone signs in from a laptop and a phone, both devices need to reach that person’s workspace.
 
-```sh
-go mod download
-go mod verify
-go vet ./...
-go build ./...
-go test -count=1 ./...
+The gateway verifies the device identity and looks up the **cloud computer** assigned to the account. It then finds the **active connection** to that computer. A reconnect can change the route while the workspace stays the same.
+
+## How connections are established
+
+```mermaid
+flowchart LR
+    D["Client"] <--> G["Gateway"]
+    G <--> C["Connector"]
+    subgraph VM["Dedicated cloud computer"]
+        C <--> A["Assistant"]
+    end
 ```
 
-On Linux, run `bash tools/verify.sh` as an unprivileged user with Git and Python 3.10+. This builds a temporary gateway and Connector, creates short-lived identities, and checks HTTPS and WSS echo traffic over loopback. It does not require Hermes, a cloud account or a model key.
+The client connects to the gateway. The Connector on the cloud computer initiates a bidirectional tunnel to the same gateway. Requests and responses travel through that tunnel, so the assistant service needs no public endpoint.
 
-MySQL and Redis tests are skipped without isolated instances. With the required local binaries and the dependencies from `tools/requirements-test.txt`, run `bash tools/verify-isolated.sh` for race detection and the two-node exercise.
+## Where the two projects meet
 
-## Start reading here
+- **xiaotuan-gateway** routes requests to the correct workspace. The [tunnel protocol](proto/gateway.proto) defines how the gateway and Connector communicate.
+- **[xiaotuan](https://github.com/kingcrimson6666/xiaotuan/blob/main/README.en.md)** determines which conversation a message belongs to and which actions the assistant may take within that workspace.
 
-- [Tunnel protocol](proto/gateway.proto) and [connection replacement](internal/pipe/registry.go).
-- [Queue accounting](internal/pipe/queue.go) and [slow-consumer isolation](internal/relay/backpressure_test.go).
-- [Confirmed device revocation](internal/relay/mobile.go) and [retry scenarios](internal/relay/mobile_test.go).
-- [MySQL directory](internal/access/mysql.sql), [route allowlist](internal/routes/routes.go) and [experimental cluster support](internal/cluster).
-
-A historical loopback run dedicated 2 CPU cores and 2 GiB to the gateway. It held 10,000 WSS connections and 2,500 mTLS tunnels, with 300 active devices sending 1 KiB messages. The lowest throughput over three 180-second runs was 14,999.73 messages/s and the worst round-trip P99 was 29.951 ms. This measured synthetic echo, without model inference. Four strict performance checks remained open. The split version has separate [ticket microbenchmark data](docs/ticket-samples.json).
-
-The companion product repository is named `xiaotuan`. See [security notes](SECURITY.md) and [third-party information](THIRD_PARTY.md).
+[Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md)
