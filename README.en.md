@@ -36,4 +36,4 @@ The client connects to the gateway. The Connector on the cloud computer initiate
 
 The [local loopback check](docs/integration.md#先跑单机回环) creates temporary identities and runs independently of any private workspace.
 
-[Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md)
+[Portfolio use and rights](LICENSE.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY.md)

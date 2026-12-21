@@ -36,4 +36,4 @@ flowchart LR
 
 如需本地验证，可从[单机回环](docs/integration.md#先跑单机回环)开始。测试会创建临时身份，无需接入私人云电脑。
 
-[安全说明](SECURITY.md) · [第三方声明](THIRD_PARTY.md)
+[展示用途与授权边界](LICENSE.md) · [安全说明](SECURITY.md) · [第三方声明](THIRD_PARTY.md)

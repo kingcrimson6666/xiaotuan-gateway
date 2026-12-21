@@ -48,3 +48,16 @@ python -B platform/tools/reliability.py "$bin"
 ## 配置与运维
 
 [配置结构](../internal/config/config.go)和 [lab 生成器](../cmd/lab/main.go)说明了各进程依赖的文件类型。临时身份仅限本机演示。连接真实工作区前，需另行配置可信证书、签发服务、设备目录、网络边界、产品授权与生命周期管理。不要将实验私钥、配对码、真实服务参数或整份诊断日志提交到仓库。
+
+## 一次本地验证记录
+
+2026-12-21，网关 [697c423](https://github.com/kingcrimson6666/xiaotuan-gateway/commit/697c42343480d7e7ea843b4c908f897dff3a1c17) 与产品 [cac0b95](https://github.com/kingcrimson6666/xiaotuan/commit/cac0b956b3866204934e5c49522ad56e4a5ee728)。环境为 WSL 中的 Ubuntu 22.04、Go 1.26.4、Python 3.10.12、MySQL 8.0.46 和 Redis 6.0.16。以下结果来自开发机上的独立副本，GitHub Actions 状态见[对应工作流](https://github.com/kingcrimson6666/xiaotuan-gateway/actions/workflows/ci.yml)。
+
+| 入口 | 结果 |
+| --- | --- |
+| [基础验证](../tools/verify.sh) | 格式、模块校验、Go 静态检查、单元测试、命令构建、28 条 Python 工具测试和回环冒烟均通过 |
+| [账号与设备](../identity/README.md) | 18 条 Python 测试通过，覆盖首次绑定、设备证明、授权配置、桌面会话与改密 |
+| [隔离验证](../tools/verify-isolated.sh) | Go 竞态检查与双网关演练通过。独立验证跨节点票据、竞争注册、迁移、Redis 中断恢复及单设备撤权 |
+| [产品联验](https://github.com/kingcrimson6666/xiaotuan/blob/main/platform/tools/reliability.py) | 服务提交后断线、重连查证、重复提交、跨端已读与审批去重通过 |
+
+测试使用本地临时身份和数据库。回显服务与脚本工作线程不调用外部模型。此次只复算了历史性能样本，没有重新测量公网或生产容量。
