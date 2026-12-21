@@ -26,6 +26,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends mysql-server-core-8.0 mysql-client-core-8.0 redis-server
           python -m pip install -r tools/requirements-test.txt
+      - name: Account verification with temporary identities
+        run: python -B -m unittest discover -s identity -p 'test_*.py'
       - name: Format, vet, test and echo
         run: bash tools/verify.sh
       - name: MySQL, Redis, race detector and two gateways

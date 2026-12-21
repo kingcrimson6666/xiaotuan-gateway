@@ -1,3 +1,4 @@
-# Only needed for the two-process cluster exercise.
+# Test client and account verifier on Linux.
 aiohttp==3.14.5
 async-timeout==5.0.1 ; python_version < "3.11"
+cryptography==51.0.1

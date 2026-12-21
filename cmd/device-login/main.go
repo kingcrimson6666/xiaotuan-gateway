@@ -39,6 +39,7 @@ type settings struct {
 	SigningKey string         `json:"signing_key"`
 	MySQL      string         `json:"mysql_file"`
 	Devices    []registration `json:"devices"`
+	Desktop    *desktopPolicy `json:"desktop,omitempty"`
 }
 
 var invalid = errors.New("invalid private issuer settings")
@@ -48,6 +49,8 @@ type issuer struct {
 	verifier access.Verifier
 	devices  map[[32]byte]access.Person
 	check    func(context.Context, access.Person) error
+	desktop  *desktopPolicy
+	exchange desktopExchange
 }
 
 func enrolled(c settings) (*issuer, error) {
@@ -82,6 +85,19 @@ func enrolled(c settings) (*issuer, error) {
 		}
 		s.devices[id] = p
 	}
+	if c.Desktop != nil {
+		found := false
+		for p := range seen {
+			if c.Desktop.forDevice(p) {
+				found = true
+			}
+		}
+		if !found {
+			return nil, invalid
+		}
+		s.desktop = c.Desktop
+		s.exchange = desktopRPC
+	}
 	return s, nil
 }
 
@@ -89,7 +105,10 @@ const lifetime = 10 * time.Minute
 
 func (s *issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/device/token" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Origin") != "" {
+	path := r.URL.RequestURI()
+	action := desktopRoute(path)
+	tokenRoute := path == "/v1/device/token"
+	if r.Method != http.MethodPost || (!tokenRoute && action == "") || (tokenRoute && r.ContentLength != 0) || len(r.TransferEncoding) != 0 || r.Header.Get("Origin") != "" {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -113,7 +132,7 @@ func (s *issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 	if err := s.check(ctx, p); err != nil {
 		if errors.Is(err, access.ErrDenied) {
@@ -121,6 +140,14 @@ func (s *issuer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
+		return
+	}
+	if s.desktop.forDevice(p) {
+		if !s.authorizeDesktop(ctx, w, r, p, cert, action) {
+			return
+		}
+	} else if !tokenRoute {
+		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 	token, err := s.verifier.SignAt(s.signing, p, now)

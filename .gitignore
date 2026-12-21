@@ -90,3 +90,16 @@ id_ed25519
 *.secrets
 *.keychain
 local.properties
+# Single-user enrollment state
+owner.json
+desktop-session.json
+desktop-attempts.json
+desktop.lock
+*.peer
+*.mobile-request
+owner-login.json
+gateway-client.json
+*owner*pins*.json
+*owner*public*.json
+*.vpn.conf
+*.priv
