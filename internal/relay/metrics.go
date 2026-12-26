@@ -26,6 +26,8 @@ func (m *Metrics) observe(d time.Duration) {
 func (s *Service) Metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	m := &s.Stats
+	fmt.Fprintf(w, "ag_https_paced_total %d\nag_https_delay_ns_total %d\nag_https_limit_per_second %d\n",
+		m.IngressPaced.Load(), m.IngressDelayNS.Load(), m.IngressPerSec.Load())
 	tripped, probing := s.Registry.CircuitCounts()
 	fmt.Fprintf(w, "ag_circuits_open %d\nag_circuit_probes_inflight %d\n", tripped, probing)
 	draining := 0

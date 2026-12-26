@@ -115,7 +115,7 @@ func serve(ctx context.Context, path string) error {
 		defer admin.Close()
 	}
 	go func() { errs <- g.Serve(private) }()
-	go func() { errs <- h.ServeTLS(public, "", "") }()
+	go func() { errs <- h.ServeTLS(service.PublicIngress(public), "", "") }()
 	slog.Info("gateway ready", "https", public.Addr(), "tunnel", private.Addr(), "fixture", len(c.Fixed) > 0)
 	select {
 	case <-ctx.Done():

@@ -214,7 +214,7 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 	// A reconnect wave should not synchronize all the owner lookups and
 	// PING frames. Only advance the first tick. Keep the full recurring
 	// cadence anchored to scheduled time, independent of store latency.
-	t := time.NewTimer(interval - rand.N(interval))
+	t := time.NewTimer(ownerDelay(time.Since(epoch), interval, rand.N(interval)))
 	defer t.Stop()
 	last := time.Now()
 	for {
@@ -241,3 +241,14 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 
 // ObserveUplink is set once, before the registration is published.
 func (l *Link) ObserveUplink(h *Latency) { l.up = h }
+
+// Owner-only cohorts coalesce lookups from nearby tunnels. A random choice
+// of 50 ms slots spreads a four-second cycle over 80 cohorts. The first
+// deadline never goes beyond one full interval. Device checks stay unaligned.
+func ownerDelay(elapsed, step, random time.Duration) time.Duration {
+	const slot = 50 * time.Millisecond
+	if step < 8*slot || step%slot != 0 {
+		return step - random
+	}
+	return slot - elapsed%slot + random/slot*slot
+}

@@ -201,6 +201,7 @@ func (s *Service) Connect(stream wire.Tunnel_ConnectServer) error {
 }
 
 type Metrics struct {
+	IngressPaced, IngressDelayNS, IngressPerSec                            atomic.Uint64
 	CircuitOpens, CircuitProbes, CircuitRecovered, CircuitRejected         atomic.Uint64
 	WriteTimeouts                                                          atomic.Uint64
 	RecheckFailed, PingFailed, OwnerFailed                                 atomic.Uint64
