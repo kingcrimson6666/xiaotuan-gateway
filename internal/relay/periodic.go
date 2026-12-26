@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"math/rand/v2"
 	"sync"
 	"time"
 )
@@ -21,9 +22,12 @@ func every(step time.Duration, check func() bool) *periodic {
 	if step <= 0 {
 		panic("invalid check interval")
 	}
-	p := &periodic{step: step, next: time.Now().Add(step), check: check}
+	// Spread the first recheck across one period even after a mass redial.
+	// This can only bring the first check forward.
+	first := step - rand.N(step)
+	p := &periodic{step: step, next: time.Now().Add(first), check: check}
 	p.mu.Lock()
-	p.timer = time.AfterFunc(step, p.fire)
+	p.timer = time.AfterFunc(first, p.fire)
 	p.mu.Unlock()
 	return p
 }

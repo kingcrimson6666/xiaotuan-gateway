@@ -28,6 +28,10 @@ bash tools/verify-isolated.sh
 | --- | --- |
 | 设备登记、配对与撤销 | [access_test.go](../internal/access/access_test.go) |
 | 慢连接隔离后可以重连 | [backpressure_test.go](../internal/relay/backpressure_test.go) |
+| 并发恢复探测只放行一笔，迟到回包不能重置熔断 | [breaker_test.go](../internal/pipe/breaker_test.go) |
+| 熔断按工作区和服务隔离，连接替换后恢复 | [circuit_test.go](../internal/relay/circuit_test.go) |
+| HTTP 槽耗尽仍能撤权，排空时拒绝新写入 | [lifecycle_test.go](../internal/relay/lifecycle_test.go) |
+| 进程收到 SIGTERM 后先完成已受理的 POST | [drain_e2e.py](../tools/drain_e2e.py) |
 | 原生事件和普通调用都能使用相同隧道 | [e2e_test.go](../internal/relay/e2e_test.go) |
 | 迁移时拒绝重放、Redis 中断时关闭旧通路 | [cluster_e2e.py](../tools/cluster_e2e.py) |
 
@@ -49,7 +53,15 @@ python -B platform/tools/reliability.py "$bin"
 
 [配置结构](../internal/config/config.go)和 [lab 生成器](../cmd/lab/main.go)说明了各进程依赖的文件类型。临时身份仅限本机演示。连接真实工作区前，需另行配置可信证书、签发服务、设备目录、网络边界、产品授权与生命周期管理。不要将实验私钥、配对码、真实服务参数或整份诊断日志提交到仓库。
 
-## 一次本地验证记录
+## 候选版工程联验
+
+Go 1.26.4 下执行仓库检查和全包竞态测试。转发、连接与退出逻辑额外乱序运行八轮竞态检查。在临时 MySQL、Redis 和两个网关进程间，关键依赖中断时两台网关的存活探针均保持 200，就绪探针由 200 变为 503，恢复后回到 200。跨节点转发和单设备撤权一并验证。
+
+使用 Go 1.27.5 编译的 Linux 候选程序另跑回环、真实退出信号、双节点及产品服务联验。产品端采用提交 `9e2d4f7`，验证同键重试、两台设备重放、已读确认、进程重启和审批去重。审批演练使用模拟邮箱。
+
+上述功能检查不衡量吞吐或公网容量。完整回环工作负载见[发布验收方法](qualification.md)。
+
+## 历史本地验证记录
 
 2026-12-21，网关 [697c423](https://github.com/kingcrimson6666/xiaotuan-gateway/commit/697c42343480d7e7ea843b4c908f897dff3a1c17) 与产品 [cac0b95](https://github.com/kingcrimson6666/xiaotuan/commit/cac0b956b3866204934e5c49522ad56e4a5ee728)。环境为 WSL 中的 Ubuntu 22.04、Go 1.26.4、Python 3.10.12、MySQL 8.0.46 和 Redis 6.0.16。以下结果来自开发机上的独立副本，GitHub Actions 状态见[对应工作流](https://github.com/kingcrimson6666/xiaotuan-gateway/actions/workflows/ci.yml)。
 

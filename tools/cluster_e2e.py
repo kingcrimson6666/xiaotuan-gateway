@@ -111,6 +111,12 @@ async def run(bin_dir, root, stack, candidate=None, desktop_pair=False):
                 return {name: int(value) if value.isdecimal() else float(value)
                         for name, value in (line.split() for line in lines if line.startswith("ag_"))}
 
+        async def probes(ready):
+            for i in (0, 1):
+                for path, expected in (("/livez", 200), ("/readyz", ready)):
+                    async with session.get("http://" + addresses[i*4+2] + path) as r:
+                        assert r.status == expected, (i, path, r.status, expected)
+
         async def wait(i, count):
             async with deadline(22):
                 while True:
@@ -141,6 +147,8 @@ async def run(bin_dir, root, stack, candidate=None, desktop_pair=False):
 
         await wait(0, 0)
         await wait(1, 0)
+        if not candidate:
+            await probes(200)
         await call(1, status=409)
         if not desktop_pair:
             body = {"code": pair.read_text()}
@@ -215,6 +223,7 @@ async def run(bin_dir, root, stack, candidate=None, desktop_pair=False):
         print("T11 competing registration rejected, migration east -> west OK")
         opened = await socket(0)
         stop(store)
+        await probes(503)
         for i in range(2):
             assert (await call(i, status=503))["error"] == "route_unavailable"
         await wait(1, 0)
@@ -224,8 +233,9 @@ async def run(bin_dir, root, stack, candidate=None, desktop_pair=False):
         assert (await metrics(1))["ag_lease_failures_total"] >= 1
         store = redis()
         await wait(1, 1)
+        await probes(200)
         assert (await call(0, dev=1))["device"] == devices[1]
-        print("T11 Redis outage closed active channel, new calls failed closed, rediscovery OK")
+        print("T11 Redis outage closed active channel, new calls failed closed, liveness 200, readiness 200/503/200, rediscovery OK")
         opened = await socket(0, dev=0)
         await call(0, "/v1/gateway/revoke", body={"device": devices[0]}, dev=1)
         assert (await opened.receive(timeout=9)).type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED,

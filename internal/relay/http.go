@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/maphash"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -25,12 +27,21 @@ type bucket struct {
 	last time.Time
 }
 type limits struct {
+	shards [64]limitShard
+	active atomic.Int64
+}
+type limitShard struct {
 	sync.Mutex
 	table   map[string]*bucket
 	cleanup time.Time
 }
 
-func (l *limits) allow(key string, perSec, burst int) bool {
+var limitSeed = maphash.MakeSeed()
+
+// Sweep only the touched shard. Keep one hard limit across shards, including
+// during concurrent cold admissions. Existing buckets remain usable at cap.
+func (pool *limits) allow(key string, perSec, burst int) bool {
+	l := &pool.shards[maphash.String(limitSeed, key)%uint64(len(pool.shards))]
 	l.Lock()
 	defer l.Unlock()
 	now := time.Now()
@@ -42,12 +53,14 @@ func (l *limits) allow(key string, perSec, burst int) bool {
 		for k, b := range l.table {
 			if now.Sub(b.last) > 2*time.Minute {
 				delete(l.table, k)
+				pool.active.Add(-1)
 			}
 		}
 	}
 	b := l.table[key]
 	if b == nil {
-		if len(l.table) >= 100000 {
+		if pool.active.Add(1) > 100000 {
+			pool.active.Add(-1)
 			return false
 		}
 		b = &bucket{lim: rate.NewLimiter(rate.Limit(perSec), burst)}
@@ -94,6 +107,9 @@ func (s *Service) Handler() http.Handler {
 func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if s.refuseDraining(w) {
+		return
+	}
 	if r.TLS == nil || r.URL.RawPath != "" || r.URL.IsAbs() || r.RequestURI != r.URL.RequestURI() {
 		fail(w, 400, "invalid_transport")
 		return
@@ -113,8 +129,13 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	slots := s.Slots
+	buckets := &s.limits
+	control := r.Method == http.MethodPost && (path == "/v1/gateway/revoke" || path == "/v1/gateway/unbind" || path == "/v1/security/controls")
 	if streaming {
 		slots = s.Streams
+	} else if control {
+		slots = s.controls
+		buckets = &s.controlLimits
 	}
 	select {
 	case slots <- struct{}{}:
@@ -129,10 +150,10 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "forbidden")
 		return
 	}
-	if streaming || strings.HasPrefix(path, "/v1/gateway/") {
+	if streaming || control || strings.HasPrefix(path, "/v1/gateway/") {
 		// Never key anonymous admission on an untrusted forwarding header.
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err == nil && !s.limits.allow("preauth/"+ip, 300, 600) {
+		if err == nil && !buckets.allow("preauth/"+ip, 300, 600) {
 			s.Stats.Rejected.Add(1)
 			fail(w, 429, "busy")
 			return
@@ -143,7 +164,8 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid_credentials")
 		return
 	}
-	if !s.limits.allow(p.Account+"/"+p.Device, 120, 240) {
+	if !buckets.allow("device/"+p.Account+"/"+p.Device, 120, 240) ||
+		!buckets.allow("account/"+p.Account, 360, 720) {
 		s.Stats.Rejected.Add(1)
 		fail(w, 429, "rate_limited")
 		return
@@ -157,7 +179,11 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		s.manage(w, r, p)
 		return
 	}
-	binding, ok, err := s.routeFor(ctx, p)
+	// Bound the wait for a database connection as well as the query. A
+	// saturated pool must not absorb the entire request deadline.
+	lookup, done := context.WithTimeout(ctx, 2*time.Second)
+	binding, ok, err := s.routeFor(lookup, p)
+	done()
 	if err != nil {
 		deny(w, err)
 		return
@@ -191,6 +217,25 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		r.ContentLength = int64(len(body))
 		r.TransferEncoding = nil
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	if !p.Expires.After(time.Now()) {
+		fail(w, 401, "invalid_credentials")
+		return
+	}
+	var sub *socket
+	if streaming {
+		sub = s.track(ctx, p)
+		if sub == nil {
+			s.refuseDraining(w)
+			return
+		}
+		defer s.release(sub)
+		if s.Cluster != nil {
+			r = r.WithContext(sub.ctx)
+		}
+	}
 	link := s.Registry.Get(p.Account)
 	if s.Cluster != nil && s.Cluster.Proxy(w, r, binding, link, p) {
 		return
@@ -200,7 +245,11 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if streaming {
-		s.stream(w, r, link, binding, p)
+		s.stream(w, r, link, binding, sub)
+		return
+	}
+	attempt, ok := s.admitUpstream(w, path, link)
+	if !ok {
 		return
 	}
 	trace := access.Secret()[:22]
@@ -213,6 +262,7 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 	reply, err := link.Call(callCtx, p.Device, &wire.Frame{Method: r.Method, Path: r.URL.RequestURI(), Payload: body, TraceId: trace})
 	s.Stats.observe(time.Since(start))
 	if err != nil {
+		s.finishUpstream(&attempt, ctx, p.Expires, 0, err)
 		if ctx.Err() == context.Canceled {
 			s.Stats.Cancelled.Add(1)
 			return
@@ -233,10 +283,12 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !json.Valid(reply.Payload) {
+		s.finishUpstream(&attempt, ctx, p.Expires, 0, pipe.ErrProtocol)
 		fail(w, 502, "bad_response")
 		return
 	}
 	if !s.valid(ctx, p, binding) {
+		s.finishUpstream(&attempt, ctx, p.Expires, 0, nil)
 		if ctx.Err() == context.Canceled {
 			s.Stats.Cancelled.Add(1)
 			return
@@ -245,6 +297,7 @@ func (s *Service) incoming(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "authorization_changed")
 		return
 	}
+	s.finishUpstream(&attempt, ctx, p.Expires, reply.Status, nil)
 	if path == "/v1/security/controls" && r.Method == "POST" && reply.Status == http.StatusOK {
 		if err := s.finishMobileRevocation(ctx, p, body, reply.Payload); err != nil {
 			fail(w, http.StatusServiceUnavailable, "device_revocation_incomplete")

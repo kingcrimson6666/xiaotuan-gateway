@@ -45,7 +45,8 @@ func Connect(ctx context.Context, dsn string) (*MySQL, error) {
 	}
 	return &MySQL{db: db}, nil
 }
-func (s *MySQL) Close() error { return s.db.Close() }
+func (s *MySQL) Close() error                          { return s.db.Close() }
+func (s *MySQL) PingContext(ctx context.Context) error { return s.db.PingContext(ctx) }
 func (s *MySQL) Init(ctx context.Context) error {
 	for _, q := range strings.Split(schema, ";") {
 		if strings.TrimSpace(q) != "" {

@@ -2,6 +2,7 @@ package pipe
 
 import (
 	"context"
+	"math/rand/v2"
 	"personal-agent/platform/wire"
 	"sync"
 	"time"
@@ -11,13 +12,15 @@ import (
 type Link struct {
 	Account, Instance string
 	Generation        uint64
-	queue             *Queue
-	budget            *Budget
-	closed            chan struct{}
-	mu                sync.Mutex
-	next              uint64
-	lanes             map[uint64]*Lane
-	up                *Latency
+	// Failures are scoped to this exact registration and backend protocol.
+	ProductHTTP, NativeHTTP, NativeSocket, EventsSocket Circuit
+	queue                                               *Queue
+	budget                                              *Budget
+	closed                                              chan struct{}
+	mu                                                  sync.Mutex
+	next                                                uint64
+	lanes                                               map[uint64]*Lane
+	up                                                  *Latency
 }
 type Lane struct {
 	link   *Link
@@ -83,7 +86,13 @@ func (c *Lane) Read(ctx context.Context) (*wire.Frame, error) {
 	return f, err
 }
 func (c *Lane) ReadTimed(ctx context.Context) (*wire.Frame, Stamp, error) {
-	it, err := c.recv.take(ctx, c.done)
+	return c.ReadUntil(ctx, nil)
+}
+
+// ReadUntil also supports a caller-owned batching timer. A wake does not
+// consume a frame, cancel the lane or extend its authorization deadline.
+func (c *Lane) ReadUntil(ctx context.Context, wake <-chan time.Time) (*wire.Frame, Stamp, error) {
+	it, err := c.recv.takeUntil(ctx, c.done, wake)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -126,6 +135,9 @@ func (c *Lane) release(cancel bool) {
 	}
 }
 func (l *Link) Call(ctx context.Context, device string, f *wire.Frame) (*wire.Frame, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.Kind = wire.Kind_CALL
 	if deadline, ok := ctx.Deadline(); ok {
 		f.DeadlineMs = deadline.UnixMilli()
@@ -199,7 +211,10 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 			}
 		}
 	}()
-	t := time.NewTicker(interval)
+	// A reconnect wave should not synchronize all the owner lookups and
+	// PING frames. Only advance the first tick. Keep the full recurring
+	// cadence anchored to scheduled time, independent of store latency.
+	t := time.NewTimer(interval - rand.N(interval))
 	defer t.Stop()
 	last := time.Now()
 	for {
@@ -213,6 +228,7 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 		case <-beat:
 			last = time.Now()
 		case now := <-t.C:
+			t.Reset(max(0, time.Until(now.Add(interval))))
 			if now.Sub(last) > 3*interval || !valid(ctx) {
 				return ErrOffline
 			}

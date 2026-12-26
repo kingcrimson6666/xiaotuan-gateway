@@ -34,6 +34,28 @@ func (r *Registry) Get(k string) *Link {
 	return l
 }
 func (r *Registry) Count() int64 { return r.count.Load() }
+
+// Count only current registrations. Replaced or disconnected links cannot
+// leave a permanently open gauge. No per-account labels are exported.
+func (r *Registry) CircuitCounts() (tripped, probing int) {
+	for i := range r.table {
+		b := &r.table[i]
+		b.RLock()
+		for _, l := range b.links {
+			for _, c := range [...]*Circuit{&l.ProductHTTP, &l.NativeHTTP, &l.NativeSocket, &l.EventsSocket} {
+				open, probe := c.state()
+				if open {
+					tripped++
+				}
+				if probe {
+					probing++
+				}
+			}
+		}
+		b.RUnlock()
+	}
+	return tripped, probing
+}
 func (r *Registry) Put(l *Link) {
 	b := r.shard(l.Account)
 	b.Lock()

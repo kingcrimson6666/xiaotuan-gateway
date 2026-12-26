@@ -26,6 +26,17 @@ func (m *Metrics) observe(d time.Duration) {
 func (s *Service) Metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	m := &s.Stats
+	tripped, probing := s.Registry.CircuitCounts()
+	fmt.Fprintf(w, "ag_circuits_open %d\nag_circuit_probes_inflight %d\n", tripped, probing)
+	draining := 0
+	if s.draining.Load() {
+		draining = 1
+	}
+	fmt.Fprintf(w, "ag_draining %d\nag_http_capacity %d\nag_control_capacity %d\nag_control_inflight %d\nag_wss_reserved %d\nag_limiter_keys %d\n",
+		draining, cap(s.Slots), cap(s.controls), len(s.controls), len(s.Streams), s.limits.active.Load()+s.controlLimits.active.Load())
+	fmt.Fprintf(w, "ag_circuit_opens_total %d\nag_circuit_probes_total %d\nag_circuit_recovered_total %d\nag_circuit_rejected_total %d\n",
+		m.CircuitOpens.Load(), m.CircuitProbes.Load(), m.CircuitRecovered.Load(), m.CircuitRejected.Load())
+	fmt.Fprintf(w, "ag_stream_write_timeouts_total %d\n", m.WriteTimeouts.Load())
 	fmt.Fprintf(w, "ag_owner_recheck_failures_total %d\n", m.OwnerFailed.Load())
 	if d, ok := s.Directory.(interface {
 		OwnerStats() (uint64, uint64, uint64)

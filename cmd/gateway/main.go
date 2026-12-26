@@ -102,6 +102,8 @@ func serve(ctx context.Context, path string) error {
 	}
 	if c.Admin != "" {
 		mux := http.NewServeMux()
+		mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+		mux.HandleFunc("GET /readyz", service.Ready)
 		mux.HandleFunc("GET /metrics", service.Metrics)
 		if c.Profiling {
 			mux.HandleFunc("GET /debug/pprof/", pprof.Index)
@@ -119,13 +121,41 @@ func serve(ctx context.Context, path string) error {
 	case <-ctx.Done():
 	case err = <-errs:
 	}
-	g.Stop()
-	closing, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	service.BeginDrain()
+	// Bound the complete shutdown, not each listener independently. Preserve
+	// the tunnel for admitted calls (31 s budget), then release WSS and gRPC.
+	closing, cancel := context.WithTimeout(context.Background(), 33*time.Second)
 	defer cancel()
-	if e := h.Shutdown(closing); e != nil {
-		_ = h.Close()
+	if e := shutdownHTTP(closing, h, peer); e != nil {
+		slog.Warn("HTTP drain deadline reached")
+		err = errors.Join(err, e)
 	}
+	service.CloseStreams()
+	g.Stop()
 	return err
+}
+
+func shutdownHTTP(ctx context.Context, servers ...*http.Server) error {
+	done := make(chan error, len(servers))
+	n := 0
+	for _, srv := range servers {
+		if srv == nil {
+			continue
+		}
+		n++
+		go func() {
+			err := srv.Shutdown(ctx)
+			if err != nil {
+				_ = srv.Close()
+			}
+			done <- err
+		}()
+	}
+	var result error
+	for range n {
+		result = errors.Join(result, <-done)
+	}
+	return result
 }
 func main() {
 	f := flag.String("config", "gateway.json", "service configuration")

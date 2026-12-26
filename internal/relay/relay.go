@@ -46,10 +46,14 @@ type Service struct {
 	Cluster          Cluster
 	Interval         time.Duration
 	Stats            Metrics
+	draining         atomic.Bool
+	probes           chan struct{}
+	controls         chan struct{}
+	controlLimits    limits
 	mu               sync.Mutex
 	tickets          map[string]ticket
 	nextTicketExpiry time.Time // lower bound, guarded by mu
-	sockets          map[*socket]struct{}
+	sockets          map[string]map[*socket]struct{}
 	limits           limits
 	Slots            chan struct{}
 	Streams          chan struct{}
@@ -81,8 +85,9 @@ func NewWithStreamLimit(d access.Directory, v access.Verifier, limit int) (*Serv
 
 func newService(d access.Directory, v access.Verifier, slots int) *Service {
 	return &Service{Directory: d, Verifier: v, Registry: pipe.NewRegistry(), Interval: 4 * time.Second,
+		probes: make(chan struct{}, 4), controls: make(chan struct{}, 64),
 		Streams: make(chan struct{}, slots), Budget: pipe.NewBudget(128<<20, nil),
-		tickets: make(map[string]ticket), sockets: make(map[*socket]struct{}), Slots: make(chan struct{}, 4096)}
+		tickets: make(map[string]ticket), sockets: make(map[string]map[*socket]struct{}), Slots: make(chan struct{}, 4096)}
 }
 func (s *Service) GRPC(cfg *tls.Config) *grpc.Server {
 	if cfg.ClientAuth != tls.RequireAndVerifyClientCert || cfg.ClientCAs == nil {
@@ -97,6 +102,9 @@ func (s *Service) GRPC(cfg *tls.Config) *grpc.Server {
 	return g
 }
 func (s *Service) Connect(stream wire.Tunnel_ConnectServer) error {
+	if s.draining.Load() {
+		return status.Error(codes.Unavailable, "gateway draining")
+	}
 	ctx := stream.Context()
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -153,7 +161,14 @@ func (s *Service) Connect(stream wire.Tunnel_ConnectServer) error {
 			lease.Release(c)
 		}()
 	}
+	s.mu.Lock()
+	if s.draining.Load() {
+		s.mu.Unlock()
+		l.Stop()
+		return status.Error(codes.Unavailable, "gateway draining")
+	}
 	s.Registry.Put(l)
+	s.mu.Unlock()
 	defer s.Registry.Remove(l)
 	if err = stream.Send(&wire.Frame{Kind: wire.Kind_READY, Version: pipe.Version, Instance: x, Account: b.Account}); err != nil {
 		return err
@@ -186,6 +201,8 @@ func (s *Service) Connect(stream wire.Tunnel_ConnectServer) error {
 }
 
 type Metrics struct {
+	CircuitOpens, CircuitProbes, CircuitRecovered, CircuitRejected         atomic.Uint64
+	WriteTimeouts                                                          atomic.Uint64
 	RecheckFailed, PingFailed, OwnerFailed                                 atomic.Uint64
 	Up, Down                                                               pipe.Latency
 	Cancelled, TimedOut, Disconnected, PermissionChanged                   atomic.Uint64

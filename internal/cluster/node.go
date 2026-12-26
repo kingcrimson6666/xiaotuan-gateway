@@ -125,6 +125,13 @@ func New(ctx context.Context, c Config) (*Node, *tls.Config, error) {
 	}
 	return n, server, nil
 }
+func (n *Node) PingContext(ctx context.Context) error {
+	if pong, err := redis.String(n.do(ctx, "PING")); err != nil || pong != "PONG" {
+		return unavailable
+	}
+	return nil
+}
+
 func (n *Node) Close() {
 	for _, tr := range n.peers {
 		tr.CloseIdleConnections()

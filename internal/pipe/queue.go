@@ -167,7 +167,12 @@ func (q *Queue) Pop(ctx context.Context, closed <-chan struct{}) (*wire.Frame, e
 	return it.f, err
 }
 func (q *Queue) take(ctx context.Context, closed <-chan struct{}) (item, error) {
+	return q.takeUntil(ctx, closed, nil)
+}
+func (q *Queue) takeUntil(ctx context.Context, closed <-chan struct{}, wake <-chan time.Time) (item, error) {
 	select {
+	case <-wake:
+		return item{}, context.DeadlineExceeded
 	case <-ctx.Done():
 		return item{}, ctx.Err()
 	case <-closed:

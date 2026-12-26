@@ -3,8 +3,10 @@ package relay
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -28,6 +30,7 @@ type ticket struct {
 }
 type socket struct {
 	owner access.Person
+	ctx   context.Context
 	stop  context.CancelFunc
 }
 
@@ -113,19 +116,24 @@ func (s *Service) authenticate(r *http.Request) (access.Person, error) {
 func (s *Service) disconnect(account, device string) {
 	matches := func(p access.Person) bool { return p.Account == account && (device == "" || p.Device == device) }
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	for k, t := range s.tickets {
 		if matches(t.owner) {
 			delete(s.tickets, k)
 		}
 	}
-	for sock := range s.sockets {
+	var targets []*socket
+	for sock := range s.sockets[account] {
 		if matches(sock.owner) {
-			sock.stop()
+			targets = append(targets, sock)
 		}
 	}
+	s.mu.Unlock()
+	for _, sock := range targets {
+		sock.stop()
+	}
 }
-func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b access.Binding, p access.Person) {
+func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b access.Binding, sub *socket) {
+	ctx, stop, p := sub.ctx, sub.stop, sub.owner
 	proto := eventsProtocol
 	native := r.URL.Path == routes.Native
 	if native {
@@ -146,15 +154,13 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 		fail(w, 400, "protocol_required")
 		return
 	}
-	ctx, stop := context.WithDeadline(r.Context(), p.Expires)
-	defer stop()
-	sub := &socket{owner: p, stop: stop}
-	s.mu.Lock()
-	s.sockets[sub] = struct{}{}
-	s.mu.Unlock()
-	defer func() { s.mu.Lock(); delete(s.sockets, sub); s.mu.Unlock() }()
+	attempt, ok := s.admitUpstream(w, r.URL.Path, l)
+	if !ok {
+		return
+	}
 	lane, err := l.Open(p.Device, &wire.Frame{Kind: wire.Kind_OPEN, Method: "WS", Path: r.URL.RequestURI()})
 	if err != nil {
+		s.finishUpstream(&attempt, ctx, p.Expires, 0, err)
 		fail(w, 503, "channel_unavailable")
 		return
 	}
@@ -162,6 +168,10 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 	wait, cancel := context.WithTimeout(ctx, 12*time.Second)
 	ack, err := lane.Read(wait)
 	cancel()
+	if err == nil && (ack.Kind != wire.Kind_OPENED || (ack.Status != 200 && ack.Status < 400) || ack.Status > 599) {
+		err = pipe.ErrProtocol
+	}
+	s.finishUpstream(&attempt, ctx, p.Expires, ack.GetStatus(), err)
 	if err != nil || ack.Kind != wire.Kind_OPENED || ack.Status != 200 {
 		fail(w, 503, "agent_stream_unavailable")
 		return
@@ -174,21 +184,29 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 	if err != nil {
 		return
 	}
-	defer conn.CloseNow()
+	// One cancellation hook owns both directions for the lifetime of the
+	// socket. A blocked read or write must be interrupted on expiry, revoke,
+	// shutdown or a slow consumer, even while the peer sends nothing.
+	detach := context.AfterFunc(ctx, func() { _ = conn.CloseNow() })
+	defer func() {
+		if detach() {
+			_ = conn.CloseNow()
+		}
+	}()
 	conn.SetReadLimit(maxSocketInput)
 	s.Stats.Devices.Add(1)
 	defer s.Stats.Devices.Add(-1)
 	limiter := rate.NewLimiter(120, 240)
 	go func() {
 		defer stop()
-		for {
-			kind, src, err := conn.Reader(ctx)
+		for ctx.Err() == nil {
+			kind, src, err := conn.Reader(context.Background())
 			if err != nil || !native || kind != websocket.MessageText {
 				return
 			}
 			data, err := readPayload(src)
 			received := pipe.Mark()
-			if err != nil {
+			if err != nil || ctx.Err() != nil {
 				return
 			}
 			if !limiter.Allow() || lane.WriteTimed(data, received) != nil {
@@ -197,7 +215,9 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 			}
 		}
 	}()
-	// The timer owns no parked goroutine or retained per-ping stack.
+	// Check authorization on every tick, including on quiet sockets. A
+	// completed kernel write doesn't prove that the client is still reading.
+	heartbeat := streamHeartbeat{idle: rand.IntN(idlePingTicks)}
 	checks := every(s.Interval, func() bool {
 		if ctx.Err() != nil {
 			return false
@@ -208,6 +228,9 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 			}
 			stop()
 			return false
+		}
+		if !heartbeat.due() {
+			return true
 		}
 		ping, cancel := context.WithTimeout(ctx, 4*time.Second)
 		err := conn.Ping(ping)
@@ -228,18 +251,27 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 	if proto == BatchProtocol {
 		pending = make([]pipe.Stamp, 0, batchFrames+1)
 	}
+	var watchdog socketWatchdog
 	send := func(data []byte, count int) error {
-		deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		kind := websocket.MessageText
 		if count > 1 {
 			kind = websocket.MessageBinary
 		}
-		if e := conn.Write(deadline, kind, data); e != nil {
+		watchdog.arm(5*time.Second, stop)
+		e := conn.Write(context.Background(), kind, data)
+		if timedOut := !watchdog.disarm(); timedOut || e != nil {
 			s.Stats.Drops.Add(1)
+			if timedOut {
+				s.Stats.WriteTimeouts.Add(1)
+				return context.DeadlineExceeded
+			}
 			return e
 		}
 		end := pipe.Mark()
+		heartbeat.sent.Store(true)
 		if proto == BatchProtocol {
 			for _, at := range pending[:count] {
 				s.Stats.Down.Observe(at, end)
@@ -254,26 +286,34 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 		return nil
 	}
 	batch := batchWriter{send: send}
+	var flush *time.Timer
+	defer func() {
+		if flush != nil {
+			flush.Stop()
+		}
+	}()
 	for {
-		readCtx := ctx
-		var release context.CancelFunc
+		var wake <-chan time.Time
 		if !batch.until.IsZero() {
-			if time.Until(batch.until) <= 0 {
+			remaining := time.Until(batch.until)
+			if remaining <= 0 {
 				if batch.flush() != nil {
 					return
 				}
 				continue
 			}
-			readCtx, release = context.WithDeadline(ctx, batch.until)
+			if flush == nil {
+				flush = time.NewTimer(remaining)
+			} else {
+				flush.Reset(remaining)
+			}
+			wake = flush.C
 		}
-		f, at, err := lane.ReadTimed(readCtx)
-		if release != nil {
-			release()
-		}
+		f, at, err := lane.ReadUntil(ctx, wake)
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, context.DeadlineExceeded) && release != nil {
+		if errors.Is(err, context.DeadlineExceeded) && wake != nil {
 			if batch.flush() != nil {
 				return
 			}
@@ -299,4 +339,42 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 			return
 		}
 	}
+}
+
+const idlePingTicks = 3
+
+// The writer records downstream activity. Only the serial periodic callback
+// advances idle. Ping on the first check after data, before an unresponsive
+// reader can accumulate three intervals of output in the transport buffers.
+type streamHeartbeat struct {
+	sent atomic.Bool
+	idle int
+}
+
+func (h *streamHeartbeat) due() bool {
+	h.idle++
+	if h.sent.Swap(false) || h.idle >= idlePingTicks {
+		h.idle = 0
+		return true
+	}
+	return false
+}
+
+// Only the socket's single writer touches this timer. A failed Stop means
+// the callback owns cancellation. The stream must then exit and never
+// rearm a timer whose previous callback could still run.
+type socketWatchdog struct {
+	timer *time.Timer
+}
+
+func (w *socketWatchdog) arm(limit time.Duration, stop context.CancelFunc) {
+	if w.timer == nil {
+		w.timer = time.AfterFunc(limit, stop)
+	} else {
+		w.timer.Reset(limit)
+	}
+}
+
+func (w *socketWatchdog) disarm() bool {
+	return w.timer.Stop()
 }
