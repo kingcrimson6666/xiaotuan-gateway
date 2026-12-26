@@ -211,12 +211,22 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 			}
 		}
 	}()
-	// A reconnect wave should not synchronize all the owner lookups and
-	// PING frames. Only advance the first tick. Keep the full recurring
-	// cadence anchored to scheduled time, independent of store latency.
+	// The first owner check can only move forward. Keep recurring
+	// checks anchored to their scheduled times despite store latency.
 	t := time.NewTimer(ownerDelay(time.Since(epoch), interval, rand.N(interval)))
 	defer t.Stop()
 	last := time.Now()
+	// A database read wakes its cohort together. Spread only the
+	// transport ping over the next slot. The independent timer lets
+	// cancellation and authorization checks proceed without waiting.
+	var ping <-chan time.Time
+	var pingTimer *time.Timer
+	if interval >= time.Second {
+		pingTimer = time.NewTimer(time.Hour)
+		pingTimer.Stop()
+		defer pingTimer.Stop()
+	}
+
 	for {
 		select {
 		case err := <-errs:
@@ -232,6 +242,16 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 			if now.Sub(last) > 3*interval || !valid(ctx) {
 				return ErrOffline
 			}
+			if pingTimer != nil {
+				if ping == nil {
+					pingTimer.Reset(rand.N(ownerSlot))
+					ping = pingTimer.C
+				}
+			} else if !l.queue.Try(&wire.Frame{Kind: wire.Kind_PING}) {
+				return ErrBusy
+			}
+		case <-ping:
+			ping = nil
 			if !l.queue.Try(&wire.Frame{Kind: wire.Kind_PING}) {
 				return ErrBusy
 			}
@@ -242,13 +262,17 @@ func (l *Link) Serve(s Stream, interval time.Duration, valid func(context.Contex
 // ObserveUplink is set once, before the registration is published.
 func (l *Link) ObserveUplink(h *Latency) { l.up = h }
 
+const ownerSlot = 50 * time.Millisecond
+
 // Owner-only cohorts coalesce lookups from nearby tunnels. A random choice
 // of 50 ms slots spreads a four-second cycle over 80 cohorts. The first
 // deadline never goes beyond one full interval. Device checks stay unaligned.
 func ownerDelay(elapsed, step, random time.Duration) time.Duration {
-	const slot = 50 * time.Millisecond
+	const slot = ownerSlot
 	if step < 8*slot || step%slot != 0 {
 		return step - random
 	}
-	return slot - elapsed%slot + random/slot*slot
+	// Normalize the phase when the test clock predates the process epoch.
+	phase := (elapsed%slot + slot) % slot
+	return slot - phase + random/slot*slot
 }

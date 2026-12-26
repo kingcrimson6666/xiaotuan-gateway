@@ -14,6 +14,7 @@ import (
 // Accept, before net/http schedules new handlers. No request bodies are
 // held by this limiter. Internal handoff, gRPC and probes are separate.
 type ingress struct {
+	pressure setupPressure
 	net.Listener
 	ctx   context.Context
 	stop  context.CancelFunc
@@ -54,6 +55,7 @@ func (l *ingress) reserve(now time.Time) time.Duration {
 		n := l.stats.Writes.Load()
 		r := ingressRate(l.cores, float64(n-l.count)/elapsed.Seconds())
 		l.count, l.at = n, now
+		r = l.pressure.limit(r, l.cores, l.stats)
 		l.limit.SetLimitAt(now, r)
 		l.stats.IngressPerSec.Store(uint64(r))
 	}
@@ -86,4 +88,38 @@ func (l *ingress) Accept() (net.Conn, error) {
 func (l *ingress) Close() error {
 	l.stop()
 	return l.Listener.Close()
+}
+
+// setupPressure is read only while holding ingress.mu. The arrival budget
+// protects established streams if the write count underestimates current
+// work. Idle intervals restore the normal traffic budget.
+type setupPressure struct {
+	samples, delayed uint64
+	budget           rate.Limit
+}
+
+func (c *setupPressure) limit(demand rate.Limit, cores int, m *Metrics) rate.Limit {
+	// Read the existing cumulative histogram once per sampling window.
+	// No per-frame work and no account- or device-level state.
+	bounds, n, _ := m.Up.Snapshot()
+	var total, delayed uint64
+	for i, count := range n {
+		total += count
+		if i >= len(bounds) || bounds[i] > 1000 {
+			delayed += count
+		}
+	}
+	d, slow := total-c.samples, delayed-c.delayed
+	c.samples, c.delayed = total, delayed
+	// Require enough observations before treating a small tail as load.
+	// Each congested sample cuts the budget by a quarter. Healthy samples
+	// restore capacity gradually without exceeding the write-based limit.
+	if d < 128 || c.budget == 0 {
+		c.budget = demand
+	} else if slow*100 > d {
+		c.budget = max(rate.Limit(96*cores), min(c.budget, demand)*.75)
+	} else {
+		c.budget = min(demand, c.budget+rate.Limit(24*cores))
+	}
+	return c.budget
 }
