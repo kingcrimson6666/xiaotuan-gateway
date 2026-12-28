@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "builds": {
+    "gateway": "fe190107a8bf36f4f17d5c2e738b8838757df5805f8b3df6e249e88c0d760af3",
+    "driver": "646a51ea6af027240925d27c0b9e0c4940e06bb40a01d94c929ff1b1da13f4b9",
+    "historical_gateway": "f06478b58e0060e835b1a8bc7b35330334667a93b6fb6f0d8657feb841d15996"
+  },
+  "samples": 69,
+  "passed": 21,
+  "measurements": {
+    "joint": {
+      "wss": 10000,
+      "tunnels": 2500,
+      "peak_mib": 1220.078,
+      "active": 202,
+      "bytes": 1024,
+      "min_echo_per_s": 10099.98536,
+      "echoes": 5454000,
+      "worst_ms": {
+        "p99": 0.991,
+        "scheduled_p99": 1.103,
+        "up99": 0.1,
+        "down99": 0.1
+      }
+    },
+    "small": {
+      "wss": 1200,
+      "tunnels": 300,
+      "peak_mib": 163.273,
+      "active": 440,
+      "bytes": 256,
+      "min_echo_per_s": 21999.96492,
+      "echoes": 11880000,
+      "worst_ms": {
+        "p99": 11.519,
+        "scheduled_p99": 11.711,
+        "up99": 0.05,
+        "down99": 1.0
+      }
+    },
+    "normal": {
+      "wss": 1200,
+      "tunnels": 300,
+      "peak_mib": 169.738,
+      "active": 380,
+      "bytes": 1024,
+      "min_echo_per_s": 18999.95112,
+      "echoes": 10260000,
+      "worst_ms": {
+        "p99": 22.399,
+        "scheduled_p99": 22.655,
+        "up99": 0.05,
+        "down99": 4.0
+      }
+    },
+    "idle": {
+      "wss": 10000,
+      "tunnels": 2500,
+      "peak_mib": 857.996,
+      "increment_kib_per_wss": 57.7344
+    },
+    "admission": {
+      "wss": 16384,
+      "tunnels": 4096,
+      "peak_mib": 1446.762,
+      "min_connections_per_s": 1194.443
+    },
+    "short_pairs": {
+      "pairs": 5,
+      "median_improvement_pct": {
+        "select_count": 98.6895,
+        "cpu_pct": 14.6578,
+        "rss_mib": 18.5322,
+        "peak_mib": 17.7255,
+        "p99": 87.2967,
+        "goodput": 0.0002
+      }
+    },
+    "sustained_pairs": {
+      "pairs": 5,
+      "median_improvement_pct": {
+        "select_count": 98.6923,
+        "cpu_pct": 13.8177,
+        "rss_mib": 18.2351,
+        "peak_mib": 17.2025,
+        "p99": 88.8247,
+        "goodput": 0.0
+      }
+    },
+    "raw": {
+      "max_p99_ratio": 1.0965543252781595,
+      "max_control_p99_ms": 122.367,
+      "total_restored": 15
+    },
+    "merge": {
+      "max_p99_ratio": 0.9841894792100917,
+      "max_control_p99_ms": 255.999,
+      "total_restored": 15
+    },
+    "devices": {
+      "affected_devices": 500,
+      "max_resume_p99_ms": 2575,
+      "max_resume_all_ms": 2606
+    },
+    "connector": {
+      "affected_devices": 500,
+      "max_resume_p99_ms": 2837,
+      "max_resume_all_ms": 2854
+    },
+    "expiry": {
+      "affected_devices": 500,
+      "max_resume_p99_ms": 4757,
+      "max_resume_all_ms": 4787
+    },
+    "stall": {
+      "affected_devices": 5000,
+      "max_resume_p99_ms": 20080,
+      "max_resume_all_ms": 20247
+    },
+    "epoch": {
+      "affected_devices": 500,
+      "max_resume_p99_ms": 9128,
+      "max_resume_all_ms": 9154
+    },
+    "hour": {
+      "delivered": 36360000,
+      "restored": 60000,
+      "first_last": {
+        "p99_us": [
+          12287,
+          4159
+        ],
+        "HeapKiB": [
+          571064.0,
+          580262.5
+        ],
+        "GoRoutines": [
+          35023.0,
+          35023.0
+        ],
+        "FD": [
+          12514.0,
+          12514.0
+        ]
+      }
+    },
+    "mixed_driver_a": {
+      "nominal": 25000,
+      "rate": 32999.76607
+    },
+    "mixed_driver_b": {
+      "nominal": 25000,
+      "rate": 32999.82204
+    },
+    "mixed_driver_c": {
+      "nominal": 25000,
+      "rate": 32999.83445
+    },
+    "joint_driver": {
+      "nominal": 10100,
+      "rate": 13199.92203
+    },
+    "small_driver": {
+      "nominal": 36600,
+      "rate": 47997.76197
+    },
+    "normal_driver": {
+      "nominal": 33600,
+      "rate": 44999.75078
+    }
+  }
+}
