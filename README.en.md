@@ -7,7 +7,8 @@
   <a href="docs/design.md">Design and protocol</a> ·
   <a href="docs/engineering.md">Slow reader case (Chinese)</a> ·
   <a href="docs/integration.md">Integration</a> ·
-  <a href="docs/performance.md">Benchmarks</a>
+  <a href="docs/performance.md">Benchmarks</a> ·
+  <a href="docs/rollout.md">Deployment record (Chinese)</a>
 </p>
 
 ## Why routing is stateful

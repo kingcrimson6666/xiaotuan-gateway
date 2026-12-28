@@ -7,7 +7,8 @@
   <a href="docs/design.md">设计与协议</a> ·
   <a href="docs/engineering.md">慢连接案例</a> ·
   <a href="docs/integration.md">集成验证</a> ·
-  <a href="docs/performance.md">性能测试</a>
+  <a href="docs/performance.md">性能测试</a> ·
+  <a href="docs/rollout.md">上线记录</a>
 </p>
 
 ## 为什么需要有状态路由
