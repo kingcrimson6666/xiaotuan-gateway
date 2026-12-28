@@ -50,6 +50,12 @@ sudo systemd-run --quiet --pipe --wait --collect --uid="$(id -u)" \
   mv run/bench-00-short_pairs.partial run/evidence/bench-00-short_pairs.jsonl
 ```
 
+### 发压器的内存配置
+
+默认配置保持原样。在内存与其他应用共享的机器上，可在启动临时服务时设置 `AG_PERF_DRIVER_PROFILE=compact`。该值对 `large-mixed` 与 `large-reference` 生效。发压器使用 12 个逻辑处理器、`GOMEMLIMIT=1750MiB`、`GOGC=160` 和 `GODEBUG=gcshrinkstackoff=1`。这组参数降低发压端的内存峰值，代价是更频繁的垃圾回收。应检查实际迟发与单独校准结果。
+
+同一批次需要统一选择发压配置，并记录在批次说明中。网关子进程使用独立的运行时变量，网关配额、`GOGC=100`、计时方式、目标、校准门槛与判定器不随上述选项改变。驱动器和数据库均在网关配额之外。比较不同主机的结果时，请同时说明这些差异。
+
 ## 21 项门槛
 
 | 负载 | 样本数 | 判定 |

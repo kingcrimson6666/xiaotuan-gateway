@@ -49,6 +49,13 @@ case "$scenario" in
     export GOMAXPROCS=6 GOMEMLIMIT=1152MiB
     if [[ "$scenario" = large-* ]]; then
       export GOMAXPROCS=12 GOMEMLIMIT=2630MiB GOGC=330
+      # Optional load-generator profile for hosts with limited RAM.
+      # The gateway starts with a separate, explicit runtime environment.
+      case "${AG_PERF_DRIVER_PROFILE:-default}" in
+        default) ;;
+        compact) export GOMEMLIMIT=1750MiB GOGC=160 GODEBUG=gcshrinkstackoff=1 ;;
+        *) die "unknown driver profile" ;;
+      esac
       taskset -cp 4-15 "$BASHPID" >/dev/null
     elif [[ "$scenario" = parallel-* ]]; then
       export GOMAXPROCS=8 GOMEMLIMIT=1875MiB GOGC=115

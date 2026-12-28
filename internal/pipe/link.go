@@ -266,7 +266,7 @@ const ownerSlot = 50 * time.Millisecond
 
 // Owner-only cohorts coalesce lookups from nearby tunnels. A random choice
 // of 50 ms slots spreads a four-second cycle over 80 cohorts. The first
-// deadline never goes beyond one full interval. Device checks stay unaligned.
+// deadline never goes beyond one full interval. Device phases are scheduled separately.
 func ownerDelay(elapsed, step, random time.Duration) time.Duration {
 	const slot = ownerSlot
 	if step < 8*slot || step%slot != 0 {

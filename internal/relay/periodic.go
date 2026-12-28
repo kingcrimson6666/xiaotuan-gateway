@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"hash/maphash"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -18,16 +19,43 @@ type periodic struct {
 	check func() bool
 }
 
-func every(step time.Duration, check func() bool) *periodic {
+var (
+	phaseOrigin = time.Now()
+	phaseSeed   = maphash.MakeSeed()
+)
+
+// Keep independently authenticated channels of the same device in the
+// same collection window. Each channel checks its own authorization.
+// The seed changes at process start. No identifiers are retained here.
+func devicePhase(account, device string) uint64 {
+	return maphash.String(phaseSeed, account+"\x00"+device)
+}
+
+// Return the next strictly future phase within one check interval.
+// Normalize negative offsets for clocks that predate the process epoch.
+func deviceDelay(elapsed, step time.Duration, key uint64) time.Duration {
+	const slot = 20 * time.Millisecond
+	if step < 8*slot || step%slot != 0 {
+		return step - rand.N(step)
+	}
+	goal := time.Duration(key%uint64(step/slot)) * slot
+	now := elapsed % step
+	delay := (goal - now) % step
+	if delay <= 0 {
+		delay += step
+	}
+	return delay
+}
+
+func phasedCheck(step time.Duration, key uint64, check func() bool) *periodic {
 	if step <= 0 {
 		panic("invalid check interval")
 	}
-	// Spread the first recheck across one period even after a mass redial.
-	// This can only bring the first check forward.
-	first := step - rand.N(step)
-	p := &periodic{step: step, next: time.Now().Add(first), check: check}
+	now := time.Now()
+	first := deviceDelay(now.Sub(phaseOrigin), step, key)
+	p := &periodic{step: step, next: now.Add(first), check: check}
 	p.mu.Lock()
-	p.timer = time.AfterFunc(first, p.fire)
+	p.timer = time.AfterFunc(time.Until(p.next), p.fire)
 	p.mu.Unlock()
 	return p
 }

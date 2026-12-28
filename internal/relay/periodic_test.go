@@ -9,7 +9,7 @@ import (
 func TestPeriodicStopDuringCheck(t *testing.T) {
 	var calls atomic.Int32
 	started, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	p := every(time.Millisecond, func() bool {
+	p := phasedCheck(time.Millisecond, 0, func() bool {
 		if calls.Add(1) == 1 {
 			close(started)
 			<-release
@@ -35,7 +35,7 @@ func TestPeriodicStopDuringCheck(t *testing.T) {
 func TestPeriodicFailureStops(t *testing.T) {
 	var calls atomic.Int32
 	failed := make(chan struct{})
-	p := every(time.Millisecond, func() bool {
+	p := phasedCheck(time.Millisecond, 0, func() bool {
 		n := calls.Add(1)
 		if n == 3 {
 			close(failed)

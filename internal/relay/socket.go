@@ -218,7 +218,7 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 	// Check authorization on every tick, including on quiet sockets. A
 	// completed kernel write doesn't prove that the client is still reading.
 	heartbeat := streamHeartbeat{idle: rand.IntN(idlePingTicks)}
-	checks := every(s.Interval, func() bool {
+	checks := phasedCheck(s.Interval, devicePhase(p.Account, p.Device), func() bool {
 		if ctx.Err() != nil {
 			return false
 		}
