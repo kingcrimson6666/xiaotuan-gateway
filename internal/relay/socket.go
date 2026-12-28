@@ -285,8 +285,9 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 		s.Stats.Bytes.Add(uint64(len(data)))
 		return nil
 	}
-	batch := batchWriter{send: send}
+	batch := batchWriter{send: send, borrow: true}
 	var flush *time.Timer
+	var armed time.Time
 	defer func() {
 		if flush != nil {
 			flush.Stop()
@@ -302,10 +303,13 @@ func (s *Service) stream(w http.ResponseWriter, r *http.Request, l *pipe.Link, b
 				}
 				continue
 			}
-			if flush == nil {
-				flush = time.NewTimer(remaining)
-			} else {
-				flush.Reset(remaining)
+			if !armed.Equal(batch.until) {
+				if flush == nil {
+					flush = time.NewTimer(remaining)
+				} else {
+					flush.Reset(remaining)
+				}
+				armed = batch.until
 			}
 			wake = flush.C
 		}

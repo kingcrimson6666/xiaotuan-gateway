@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"sync"
 	"time"
 )
 
@@ -24,27 +25,37 @@ type continuation struct {
 
 var deltaMarker = []byte("message.delta")
 
+type deltaFrame struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  struct {
+		Type    string `json:"type"`
+		Session string `json:"session_id"`
+		Seq     uint64 `json:"seq"`
+		Payload struct {
+			Text    string  `json:"text"`
+			Turn    string  `json:"turn_id"`
+			Segment *uint64 `json:"segment"`
+			Offset  *uint64 `json:"offset"`
+		} `json:"payload"`
+	} `json:"params"`
+}
+
+// Unmarshal may leave absent fields unchanged, even on a partial error.
+// Return a completely cleared value after each frame.
+var deltaFrames = sync.Pool{New: func() any { return new(deltaFrame) }}
+
 func parseDelta(raw []byte) (start, next continuation, ok bool) {
 	if len(raw)+4 > batchLimit || !bytes.Contains(raw, deltaMarker) {
 		return
 	}
-	var frame struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Method  string          `json:"method"`
-		Params  struct {
-			Type    string `json:"type"`
-			Session string `json:"session_id"`
-			Seq     uint64 `json:"seq"`
-			Payload struct {
-				Text    string  `json:"text"`
-				Turn    string  `json:"turn_id"`
-				Segment *uint64 `json:"segment"`
-				Offset  *uint64 `json:"offset"`
-			} `json:"payload"`
-		} `json:"params"`
-	}
-	if json.Unmarshal(raw, &frame) != nil || frame.ID != nil || frame.JSONRPC != "2.0" || frame.Method != "event" {
+	frame := deltaFrames.Get().(*deltaFrame)
+	defer func() {
+		*frame = deltaFrame{}
+		deltaFrames.Put(frame)
+	}()
+	if json.Unmarshal(raw, frame) != nil || frame.ID != nil || frame.JSONRPC != "2.0" || frame.Method != "event" {
 		return
 	}
 	p := frame.Params
@@ -66,6 +77,10 @@ func parseDelta(raw []byte) (start, next continuation, ok bool) {
 }
 
 type batchWriter struct {
+	// Only a synchronous writer may borrow scratch. The default send
+	// contract allows consumers to retain the original frame bytes.
+	borrow   bool
+	scratch  []byte
 	send     func([]byte, int) error
 	expected continuation
 	messages [][]byte
@@ -83,7 +98,15 @@ func (b *batchWriter) flush() error {
 	if n == 1 {
 		data = b.messages[0]
 	} else {
-		data = make([]byte, 0, b.size)
+		if b.borrow && b.size <= 2048 {
+			if b.scratch == nil {
+				b.scratch = make([]byte, 0, 2048)
+			}
+			data = b.scratch[:0]
+			defer clear(b.scratch[:b.size])
+		} else {
+			data = make([]byte, 0, b.size)
+		}
 		for _, p := range b.messages {
 			data = binary.BigEndian.AppendUint32(data, uint32(len(p)))
 			data = append(data, p...)
